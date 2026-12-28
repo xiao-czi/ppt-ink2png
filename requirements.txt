@@ -1,0 +1,10 @@
+# 核心依赖
+lxml>=5.0
+Pillow>=10.0
+numpy>=1.26
+
+# 图形界面
+customtkinter>=5.2
+
+# Windows 专用：PowerPoint COM 渲染（只有 Windows 才需要）
+pywin32>=306; sys_platform == "win32"

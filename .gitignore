@@ -1,0 +1,23 @@
+# 构建产物
+dist/
+*.exe
+build/
+_pyi_build/
+*.spec
+__pycache__/
+*.pyc
+*.pyo
+
+# 虚拟环境
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 转换测试输出
+*_ink/
+*_png/
