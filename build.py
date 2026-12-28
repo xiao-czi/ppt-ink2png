@@ -12,6 +12,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# GitHub Actions 的 Windows 控制台默认 cp1252，打印中文会报 UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 ROOT = Path(__file__).resolve().parent
 APP_NAME = "PPT笔迹转PNG"
 
