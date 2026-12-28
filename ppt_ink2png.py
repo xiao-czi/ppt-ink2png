@@ -37,7 +37,7 @@ from pathlib import Path
 
 from lxml import etree
 
-__version__ = "2.0.0"
+__version__ = "2.2.0"
 APP_NAME = "PPT Ink2PNG"
 PROJECT_URL = "https://github.com/xiao-czi/ppt-ink2png"
 
@@ -1020,7 +1020,7 @@ def main(argv=None):
     ap.add_argument("paths", nargs="*", help="pptx 文件、多个文件或文件夹")
     ap.add_argument("--out", "-o", default=None,
                     help="输出目录（结果平铺在这里；留空则在每个 PPT 旁边建文件夹）")
-    ap.add_argument("--dpi", type=int, default=240, help="渲染精度，默认 240（可选 150~600）")
+    ap.add_argument("--dpi", type=int, default=400, help="渲染精度，默认 400（可选 96~600）")
     ap.add_argument("--mode", choices=["extract", "replace", "both", "slide"], default="both",
                     help="extract=只导出笔迹 PNG；replace=只生成替换版 pptx；"
                          "both=PNG + pptx（默认）；slide=整页导出 PNG")

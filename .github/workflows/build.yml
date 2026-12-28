@@ -28,10 +28,10 @@ jobs:
       - name: Build single-file exe
         run: python build.py --clean
 
-      - name: Smoke test CLI
+      - name: Smoke test
         run: |
-          dist\PPT笔迹转PNG.exe --version
-          dist\PPT笔迹转PNG.exe --help
+          python ppt_ink2png.py --version
+          python ppt_ink2png.py --help
 
       - uses: actions/upload-artifact@v4
         with:

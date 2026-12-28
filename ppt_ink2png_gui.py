@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""PPT 笔迹转 PNG —— 图形界面（CustomTkinter 版，支持批量与指令栏）
+"""PPT 笔迹转 PNG —— 图形界面（CustomTkinter 版，支持批量与浅色/深色外观）
 
 双击 exe 即可使用；核心转换逻辑在 ppt_ink2png.py 里。
-命令行用法：PPT笔迹转PNG.exe --help
+（命令行请用：python ppt_ink2png.py --help，主要方便开发与测试）
 """
 import ctypes
+import json
 import os
 import queue
 import shutil
@@ -34,23 +35,48 @@ APP_TITLE = "PPT 笔迹转 PNG"
 VERSION = core.__version__
 FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
+SYMBOL = "Segoe UI Symbol"
 
-# ---------------- 配色 ----------------
-BG = "#F3F5FA"
-CARD = "#FFFFFF"
-CARD_BORDER = "#E3E8F3"
-TEXT = "#1B2030"
-MUTED = "#7B8398"
-SOFT = "#EEF1F8"
-SOFT_HOVER = "#E2E7F4"
-ACCENT = "#4C6BEF"
-ACCENT_HOVER = "#3B58D9"
-ACCENT_SOFT = "#E6EBFF"
-SUCCESS = "#17A673"
-WARN = "#D98E04"
-DANGER = "#DC4C4C"
-LOG_BG = "#141824"
-LOG_FG = "#D8DDEC"
+# ---------------- 配色（浅色 / 深色两套） ----------------
+PALETTES = {
+    "light": {
+        "BG": "#F3F5FA", "CARD": "#FFFFFF", "CARD_BORDER": "#E3E8F3",
+        "TEXT": "#1B2030", "MUTED": "#7B8398",
+        "SOFT": "#EEF1F8", "SOFT_HOVER": "#E2E7F4",
+        "ACCENT": "#4C6BEF", "ACCENT_HOVER": "#3B58D9", "ACCENT_SOFT": "#E6EBFF",
+        "SUCCESS": "#17A673", "WARN": "#D98E04", "DANGER": "#DC4C4C",
+        "LOG_BG": "#141824", "LOG_FG": "#D8DDEC",
+        "ENTRY_BG": "#FAFBFE", "PLACEHOLDER": "#A0A7B8",
+        "HEAD_BG": "#F1F4FA", "HEAD_HOVER": "#E8ECF6",
+        "CHECK_BORDER": "#B8C0D6", "PROG_BG": "#E1E6F3",
+        "DANGER_BG": "#FDECEC", "DANGER_BG_HOVER": "#FAD9D9",
+        "SEG_SEL": "#D5DFFF", "SEG_SEL_HOVER": "#C7D4FF",
+        "BTN_TEXT": "#FFFFFF",
+        "SCROLL_BTN": "#D8DEEB", "SCROLL_BTN_HOVER": "#C4CDDF",
+        "TREE_SEL": "#E6EBFF",
+    },
+    "dark": {
+        "BG": "#181C26", "CARD": "#222838", "CARD_BORDER": "#303850",
+        "TEXT": "#EEF1F8", "MUTED": "#8E97B0",
+        "SOFT": "#2B3245", "SOFT_HOVER": "#364057",
+        "ACCENT": "#5B79FF", "ACCENT_HOVER": "#7089FF", "ACCENT_SOFT": "#26325C",
+        "SUCCESS": "#3DD68C", "WARN": "#F2B441", "DANGER": "#FF6B6B",
+        "LOG_BG": "#0F131C", "LOG_FG": "#D8DDEC",
+        "ENTRY_BG": "#1B202D", "PLACEHOLDER": "#6C7690",
+        "HEAD_BG": "#2A3145", "HEAD_HOVER": "#343C55",
+        "CHECK_BORDER": "#4A5470", "PROG_BG": "#2C3346",
+        "DANGER_BG": "#3A262B", "DANGER_BG_HOVER": "#4A2F35",
+        "SEG_SEL": "#34447A", "SEG_SEL_HOVER": "#3F5190",
+        "BTN_TEXT": "#FFFFFF",
+        "SCROLL_BTN": "#39415A", "SCROLL_BTN_HOVER": "#465072",
+        "TREE_SEL": "#2C3A66",
+    },
+}
+
+APPEARANCE_ORDER = ["system", "light", "dark"]
+APPEARANCE_NAME = {"system": "跟随系统", "light": "浅色", "dark": "深色"}
+APPEARANCE_ICON = {"system": "◐", "light": "☀", "dark": "☾"}
+ICON_MODE = {v: k for k, v in APPEARANCE_ICON.items()}
 
 MODE_LABELS = {
     "笔迹 PNG + 替换 PPT": "both",
@@ -58,42 +84,39 @@ MODE_LABELS = {
     "只要替换 PPT": "replace",
     "整页 PNG": "slide",
 }
-MODE_BY_VALUE = {v: k for k, v in MODE_LABELS.items()}
 
 DPI_CHOICES = {
-    "150 dpi · 快速": 150,
-    "240 dpi · 推荐": 240,
+    "150 dpi · 草稿": 150,
+    "240 dpi · 普通": 240,
     "300 dpi · 高清": 300,
-    "400 dpi · 极致": 400,
+    "400 dpi · 默认": 400,
     "600 dpi · 印刷级": 600,
 }
 
+# 状态 → 配色角色
 STATUS_COLOR = {
-    "完成": SUCCESS,
-    "无笔迹(已复制)": WARN,
-    "没有笔迹": WARN,
-    "已跳过": MUTED,
-    "失败": DANGER,
-    "已取消": MUTED,
-    "转换中": ACCENT,
-    "等待": MUTED,
+    "完成": "SUCCESS",
+    "无笔迹(已复制)": "WARN",
+    "没有笔迹": "WARN",
+    "已跳过": "MUTED",
+    "失败": "DANGER",
+    "已取消": "MUTED",
+    "转换中": "ACCENT",
+    "等待": "MUTED",
 }
 
-HELP_LINES = [
-    "可用指令：",
-    "  add <文件或文件夹>     添加 PPT（忽略引号，多个用 ; 分隔）",
-    "  mode both|extract|replace|slide   切换输出内容",
-    "  dpi <150-600>         设置清晰度",
-    "  out <目录> | out clear         设置 / 清空输出位置",
-    "  recursive on|off      文件夹是否含子文件夹",
-    "  skip on|off           是否跳过已转换的文件",
-    "  list                  检查已添加文件的笔迹页数",
-    "  start                 开始转换",
-    "  stop                  中止转换（当前文件完成后停止）",
-    "  open                  打开输出目录",
-    "  clear                 清空文件列表",
-    "  help                  显示本帮助",
-]
+def _system_is_dark():
+    """读取 Windows 当前是否处于深色模式（跟随系统用，避免依赖额外的库）"""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                val, _ = winreg.QueryValueEx(k, "AppsUseLightTheme")
+                return int(val) == 0
+        except Exception:
+            return False
+    return False
 
 
 def _enable_dpi_again():
@@ -103,6 +126,32 @@ def _enable_dpi_again():
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except Exception:
             pass
+
+
+def _settings_path():
+    base = os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / "ppt-ink2png" / "settings.json"
+
+
+def _load_settings():
+    try:
+        with open(_settings_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_settings(data):
+    try:
+        p = _settings_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 class QueueWriter:
@@ -129,12 +178,22 @@ class App:
         self.running = False
         self.last_out = None
         self._pump_job = None
+        self._theme = []         # [(widget, {kwarg: palette_key})]
+        self._settings = _load_settings()
+
+        self.appearance = self._settings.get("appearance", "system")
+        if self.appearance not in APPEARANCE_ORDER:
+            self.appearance = "system"
+        ctk.set_appearance_mode(self.appearance)   # 只在启动时设一次，避免切换时 CTk 全量重绘
+        self._resolved = self._resolve()
+        self.pal = PALETTES.get(self._resolved, PALETTES["light"])
+        self._theme_tick = 0
 
         root.title(APP_TITLE)
         root.geometry("1100x820")
         root.minsize(960, 720)
         self.ui_scale = max(1.0, float(root.winfo_fpixels("1i")) / 96.0)
-        root.configure(fg_color=BG)
+        root.configure(fg_color=self.pal["BG"])
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
         for cand in (base / "assets" / "icon.ico", base / "icon.ico"):
             if cand.exists():
@@ -151,16 +210,92 @@ class App:
         self.f_small = ctk.CTkFont(family=FONT, size=11)
         self.f_btn = ctk.CTkFont(family=FONT, size=12, weight="bold")
         self.f_mono = ctk.CTkFont(family=MONO, size=12)
+        self.f_icon = ctk.CTkFont(family=SYMBOL, size=16)
 
         self._build_header()
         self._build_footer()
         self._build_body()
+        self._init_ttk()
         self._setup_tree_style()
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._pump_job = root.after(80, self.pump)
         self.refresh_tree()
         self._place_window()
+
+    # ================= 主题 =================
+    def _reg(self, widget, **mapping):
+        """登记需要跟随主题变色的控件：mapping 的值若是配色角色则动态解析"""
+        self._theme.append((widget, mapping))
+        self._apply_colors(widget, mapping)
+        return widget
+
+    def _apply_colors(self, widget, mapping):
+        try:
+            widget.configure(**{k: self.pal.get(v, v) for k, v in mapping.items()})
+        except Exception:
+            pass
+
+    def _resolve(self):
+        if self.appearance == "dark":
+            return "dark"
+        if self.appearance == "light":
+            return "light"
+        return "dark" if _system_is_dark() else "light"
+
+    def _apply_palette(self):
+        """按当前解析出的明暗主题，刷新所有控件颜色（不重建列表、不触发 CTk 全量重绘）"""
+        self.pal = PALETTES.get(self._resolved, PALETTES["light"])
+        P = self.pal
+        for w, m in self._theme:
+            self._apply_colors(w, m)
+        self.root.configure(fg_color=P["BG"])
+        try:
+            self.wrap.configure(bg=P["CARD"])
+        except Exception:
+            pass
+        self._setup_tree_style()
+        for name, role in STATUS_COLOR.items():
+            self.tree.tag_configure(name, foreground=P.get(role, role))
+        self._update_theme_btn()
+        self._set_titlebar_dark(self._resolved == "dark")
+
+    def _set_titlebar_dark(self, dark):
+        """Windows 11 深色标题栏（失败不影响使用）"""
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            val = ctypes.c_int(1 if dark else 0)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val),
+                                                       ctypes.sizeof(val))
+        except Exception:
+            pass
+
+    def _update_theme_btn(self):
+        try:
+            icon = APPEARANCE_ICON.get(self.appearance, "◐")
+            if self.theme_seg.get() != icon:
+                self.theme_seg.set(icon)
+        except Exception:
+            pass
+
+    def _on_theme_seg(self, value):
+        mode = ICON_MODE.get(value)
+        if mode:
+            self.set_appearance(mode)
+
+    def set_appearance(self, mode, save=True):
+        mode = {"auto": "system", "浅色": "light", "深色": "dark"}.get(mode, mode)
+        if mode not in APPEARANCE_ORDER:
+            return False
+        self.appearance = mode
+        self._resolved = self._resolve()
+        self._apply_palette()
+        if save:
+            self._settings["appearance"] = mode
+            _save_settings(self._settings)
+        return True
 
     def _place_window(self):
         """把窗口挪到屏幕内并居中（按真实像素算，避免 CTk 缩放后跑出屏幕）"""
@@ -180,6 +315,7 @@ class App:
         x = left + max(0, (sw - w) // 2)
         y = top + max(0, (sh - h) // 2 - 40)
         tk.Tk.geometry(root, "%dx%d+%d+%d" % (w, h, x, y))
+        self._set_titlebar_dark(self._resolved == "dark")
 
     # ================= 界面搭建 =================
     def _build_header(self):
@@ -190,32 +326,55 @@ class App:
         left.pack(side="left")
         title_row = ctk.CTkFrame(left, fg_color="transparent")
         title_row.pack(anchor="w")
-        ctk.CTkLabel(title_row, text="PPT 笔迹转 PNG", font=self.f_title,
-                     text_color=TEXT).pack(side="left")
-        ctk.CTkLabel(title_row, text=" v%s " % VERSION, font=self.f_small,
-                     text_color=ACCENT, fg_color=ACCENT_SOFT, corner_radius=8,
-                     height=22).pack(side="left", padx=(8, 0), pady=(4, 0))
-        ctk.CTkLabel(left, text="把手写批注抠成透明底 PNG，并把笔迹替换成图片，效果与原稿一致",
-                     font=self.f_sub, text_color=MUTED).pack(anchor="w", pady=(2, 0))
+        t = ctk.CTkLabel(title_row, text="PPT 笔迹转 PNG", font=self.f_title)
+        self._reg(t, text_color="TEXT").pack(side="left")
 
-        ctk.CTkButton(head, text="关于", width=64, height=30, corner_radius=8,
-                      fg_color=SOFT, hover_color=SOFT_HOVER, text_color=TEXT,
-                      font=self.f_small, command=self.show_about).pack(side="right")
+        badge = ctk.CTkLabel(title_row, text=" v%s " % VERSION, font=self.f_small,
+                             corner_radius=8, height=22)
+        self._reg(badge, text_color="ACCENT", fg_color="ACCENT_SOFT")
+        badge.pack(side="left", padx=(8, 0), pady=(4, 0))
+
+        sub = ctk.CTkLabel(left, text="把手写批注抠成透明底 PNG，并把笔迹替换成图片，效果与原稿一致",
+                           font=self.f_sub)
+        self._reg(sub, text_color="MUTED").pack(anchor="w", pady=(2, 0))
+
+        about = ctk.CTkButton(head, text="关于", width=64, height=30, corner_radius=8,
+                              font=self.f_small, command=self.show_about)
+        self._reg(about, fg_color="SOFT", hover_color="SOFT_HOVER", text_color="TEXT")
+        about.pack(side="right")
+
+        self.theme_seg = ctk.CTkSegmentedButton(
+            head, values=[APPEARANCE_ICON[m] for m in APPEARANCE_ORDER],
+            width=102, height=30, corner_radius=15, font=self.f_icon,
+            command=self._on_theme_seg)
+        self._reg(self.theme_seg, fg_color="SOFT", selected_color="SEG_SEL",
+                  selected_hover_color="SEG_SEL_HOVER", unselected_color="SOFT",
+                  unselected_hover_color="SOFT_HOVER", text_color="TEXT")
+        self.theme_seg.set(APPEARANCE_ICON.get(self.appearance, "◐"))
+        self.theme_seg.pack(side="right", padx=(0, 8))
 
     def _card(self, parent, title=None, expand=False):
-        card = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14,
-                            border_width=1, border_color=CARD_BORDER)
+        card = ctk.CTkFrame(parent, corner_radius=14, border_width=1)
+        self._reg(card, fg_color="CARD", border_color="CARD_BORDER")
         card.pack(fill="both" if expand else "x", expand=expand, padx=22, pady=(0, 12))
         if title:
             row = ctk.CTkFrame(card, fg_color="transparent")
             row.pack(fill="x", padx=16, pady=(9, 2))
-            ctk.CTkLabel(row, text=title, font=self.f_h, text_color=TEXT).pack(side="left")
+            lb = ctk.CTkLabel(row, text=title, font=self.f_h)
+            self._reg(lb, text_color="TEXT").pack(side="left")
         return card
 
     def _sec_btn(self, parent, text, command, width=96):
-        return ctk.CTkButton(parent, text=text, width=width, height=32, corner_radius=9,
-                             fg_color=SOFT, hover_color=SOFT_HOVER, text_color=TEXT,
-                             font=self.f_body, command=command)
+        btn = ctk.CTkButton(parent, text=text, width=width, height=32, corner_radius=9,
+                            font=self.f_body, command=command)
+        self._reg(btn, fg_color="SOFT", hover_color="SOFT_HOVER", text_color="TEXT")
+        return btn
+
+    def _body_label(self, parent, text, width=0, **pack_kw):
+        lb = ctk.CTkLabel(parent, text=text, font=self.f_body, anchor="w", width=width)
+        self._reg(lb, text_color="TEXT")
+        lb.pack(**pack_kw)
+        return lb
 
     def _build_body(self):
         body = ctk.CTkFrame(self.root, fg_color="transparent")
@@ -226,22 +385,23 @@ class App:
 
         bar = ctk.CTkFrame(card, fg_color="transparent")
         bar.pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkButton(bar, text="＋ 添加文件", width=108, height=32, corner_radius=9,
-                      fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="white",
-                      font=self.f_btn, command=self.add_files).pack(side="left")
+        add_btn = ctk.CTkButton(bar, text="＋ 添加文件", width=108, height=32, corner_radius=9,
+                                font=self.f_btn, command=self.add_files)
+        self._reg(add_btn, fg_color="ACCENT", hover_color="ACCENT_HOVER", text_color="BTN_TEXT")
+        add_btn.pack(side="left")
         self._sec_btn(bar, "添加文件夹", self.add_folder, 104).pack(side="left", padx=(8, 0))
         self._sec_btn(bar, "移除选中", self.remove_selected, 92).pack(side="left", padx=(8, 0))
         self._sec_btn(bar, "清空", self.clear_all, 68).pack(side="left", padx=(8, 0))
         self._sec_btn(bar, "检查笔迹", self.check_list, 92).pack(side="left", padx=(8, 0))
-        self.count_label = ctk.CTkLabel(bar, text="还没有添加文件", font=self.f_small,
-                                        text_color=MUTED)
+        self.count_label = ctk.CTkLabel(bar, text="还没有添加文件", font=self.f_small)
+        self._reg(self.count_label, text_color="MUTED")
         self.count_label.pack(side="right")
 
-        wrap = tk.Frame(card, bg=CARD, highlightthickness=0)
-        wrap.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        self.wrap = tk.Frame(card, bg=self.pal["CARD"], highlightthickness=0)
+        self.wrap.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         sc = self.ui_scale
         cols = ("name", "meta", "status")
-        self.tree = ttk.Treeview(wrap, columns=cols, show="headings", selectmode="extended",
+        self.tree = ttk.Treeview(self.wrap, columns=cols, show="headings", selectmode="extended",
                                  style="Ink.Treeview", height=4)
         self.tree.heading("name", text="文件", anchor="w")
         self.tree.heading("meta", text="笔迹", anchor="w")
@@ -249,49 +409,51 @@ class App:
         self.tree.column("name", width=int(600 * sc), minwidth=int(300 * sc), anchor="w")
         self.tree.column("meta", width=int(170 * sc), minwidth=int(140 * sc), anchor="w", stretch=False)
         self.tree.column("status", width=int(120 * sc), minwidth=int(100 * sc), anchor="w", stretch=False)
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        sb = ttk.Scrollbar(self.wrap, orient="vertical", command=self.tree.yview,
+                           style="Ink.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
 
         self.empty_label = ctk.CTkLabel(
-            wrap, text="把 pptx 文件或整个文件夹添加进来\n支持批量，一次转换几十上百份课件",
-            font=self.f_sub, text_color=MUTED, justify="center")
+            self.wrap, text="把 pptx 文件或整个文件夹添加进来\n支持批量，一次转换几十上百份课件",
+            font=self.f_sub, justify="center")
+        self._reg(self.empty_label, text_color="MUTED")
 
         # ---------- 转换设置 ----------
         card2 = self._card(body, "转换设置")
         r1 = ctk.CTkFrame(card2, fg_color="transparent")
         r1.pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkLabel(r1, text="输出内容", font=self.f_body, text_color=TEXT,
-                     width=64, anchor="w").pack(side="left")
+        self._body_label(r1, "输出内容", width=64, side="left")
         self.mode_seg = ctk.CTkSegmentedButton(
             r1, values=list(MODE_LABELS.keys()), height=32, corner_radius=9,
-            font=self.f_body, fg_color=SOFT, selected_color="#D5DFFF",
-            selected_hover_color="#C7D4FF", unselected_color=SOFT,
-            unselected_hover_color=SOFT_HOVER, text_color=TEXT,
-            command=self._on_mode_change)
+            font=self.f_body, command=self._on_mode_change)
+        self._reg(self.mode_seg, fg_color="SOFT", selected_color="SEG_SEL",
+                  selected_hover_color="SEG_SEL_HOVER", unselected_color="SOFT",
+                  unselected_hover_color="SOFT_HOVER", text_color="TEXT")
         self.mode_seg.set("笔迹 PNG + 替换 PPT")
         self.mode_seg.pack(side="left")
 
-        ctk.CTkLabel(r1, text="清晰度", font=self.f_body, text_color=TEXT,
-                     width=56, anchor="w").pack(side="left", padx=(18, 0))
+        self._body_label(r1, "清晰度", width=56, side="left", padx=(18, 0))
         self.dpi_menu = ctk.CTkOptionMenu(
             r1, values=list(DPI_CHOICES.keys()), width=148, height=32, corner_radius=9,
-            font=self.f_body, dropdown_font=self.f_body, fg_color=SOFT,
-            button_color=SOFT, button_hover_color=SOFT_HOVER, text_color=TEXT,
-            dropdown_fg_color=CARD, dropdown_hover_color=SOFT, dropdown_text_color=TEXT)
-        self.dpi_menu.set("240 dpi · 推荐")
+            font=self.f_body, dropdown_font=self.f_body)
+        self._reg(self.dpi_menu, fg_color="SOFT", button_color="SOFT",
+                  button_hover_color="SOFT_HOVER", text_color="TEXT",
+                  dropdown_fg_color="CARD", dropdown_hover_color="SOFT",
+                  dropdown_text_color="TEXT")
+        self.dpi_menu.set("400 dpi · 默认")
         self.dpi_menu.pack(side="left")
 
         r2 = ctk.CTkFrame(card2, fg_color="transparent")
         r2.pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkLabel(r2, text="输出位置", font=self.f_body, text_color=TEXT,
-                     width=64, anchor="w").pack(side="left")
+        self._body_label(r2, "输出位置", width=64, side="left")
         self.out_entry = ctk.CTkEntry(
-            r2, height=32, corner_radius=9, font=self.f_body, fg_color="#FAFBFE",
-            border_color=CARD_BORDER, border_width=1, text_color=TEXT,
-            placeholder_text="留空 = 在每个 PPT 旁边生成输出文件夹", placeholder_text_color="#A0A7B8")
+            r2, height=32, corner_radius=9, font=self.f_body, border_width=1,
+            placeholder_text="留空 = 在每个 PPT 旁边生成输出文件夹")
+        self._reg(self.out_entry, fg_color="ENTRY_BG", border_color="CARD_BORDER",
+                  text_color="TEXT", placeholder_text_color="PLACEHOLDER")
         self.out_entry.pack(side="left", fill="x", expand=True)
         self._sec_btn(r2, "浏览…", self.pick_out, 64).pack(side="left", padx=(8, 0))
 
@@ -299,32 +461,14 @@ class App:
         r3.pack(fill="x", padx=16, pady=(0, 9))
         self.recursive_var = tk.BooleanVar(value=False)
         self.skip_var = tk.BooleanVar(value=True)
-        ctk.CTkCheckBox(r3, text="文件夹含子文件夹", variable=self.recursive_var,
-                        font=self.f_body, text_color=TEXT, fg_color=ACCENT,
-                        hover_color=ACCENT_HOVER, border_color="#B8C0D6",
-                        checkbox_width=18, checkbox_height=18, corner_radius=5,
-                        border_width=2, checkmark_color="white").pack(side="left")
-        ctk.CTkCheckBox(r3, text="跳过已经转换过的文件", variable=self.skip_var,
-                        font=self.f_body, text_color=TEXT, fg_color=ACCENT,
-                        hover_color=ACCENT_HOVER, border_color="#B8C0D6",
-                        checkbox_width=18, checkbox_height=18, corner_radius=5,
-                        border_width=2, checkmark_color="white").pack(side="left", padx=(18, 0))
-
-        # ---------- 指令栏 ----------
-        card3 = self._card(body)
-        r4 = ctk.CTkFrame(card3, fg_color="transparent")
-        r4.pack(fill="x", padx=16, pady=(9, 2))
-        ctk.CTkLabel(r4, text="指令", font=self.f_h, text_color=TEXT).pack(side="left")
-        self.cmd_entry = ctk.CTkEntry(
-            r4, height=32, corner_radius=9, font=self.f_mono, fg_color="#FAFBFE",
-            border_color=CARD_BORDER, border_width=1, text_color=TEXT,
-            placeholder_text="add E:\\数学    mode replace    dpi 300    out D:\\导出    start    help",
-            placeholder_text_color="#A0A7B8")
-        self.cmd_entry.pack(side="left", fill="x", expand=True, padx=(10, 8))
-        self.cmd_entry.bind("<Return>", lambda e: self.exec_command())
-        self._sec_btn(r4, "执行", self.exec_command, 60).pack(side="left")
-        ctk.CTkLabel(card3, text="指令：add / mode / dpi / out / recursive / skip / list / start / stop / open / clear / help",
-                     font=self.f_small, text_color=MUTED).pack(anchor="w", padx=16, pady=(0, 8))
+        for text, var, pad in (("文件夹含子文件夹", self.recursive_var, (0, 0)),
+                               ("跳过已经转换过的文件", self.skip_var, (18, 0))):
+            cb = ctk.CTkCheckBox(r3, text=text, variable=var, font=self.f_body,
+                                 checkbox_width=18, checkbox_height=18, corner_radius=5,
+                                 border_width=2)
+            self._reg(cb, text_color="TEXT", fg_color="ACCENT", hover_color="ACCENT_HOVER",
+                      border_color="CHECK_BORDER", checkmark_color="BTN_TEXT")
+            cb.pack(side="left", padx=pad)
 
     def _build_footer(self):
         foot = ctk.CTkFrame(self.root, fg_color="transparent")
@@ -332,48 +476,61 @@ class App:
 
         prow = ctk.CTkFrame(foot, fg_color="transparent")
         prow.pack(fill="x", pady=(0, 8))
-        self.prog = ctk.CTkProgressBar(prow, height=8, corner_radius=4, fg_color="#E1E6F3",
-                                       progress_color=ACCENT)
+        self.prog = ctk.CTkProgressBar(prow, height=8, corner_radius=4)
+        self._reg(self.prog, fg_color="PROG_BG", progress_color="ACCENT")
         self.prog.set(0)
         self.prog.pack(side="left", fill="x", expand=True)
         self.status_label = ctk.CTkLabel(prow, text="就绪", font=self.f_small,
-                                         text_color=MUTED, width=180, anchor="e")
+                                         width=180, anchor="e")
+        self._reg(self.status_label, text_color="MUTED")
         self.status_label.pack(side="left", padx=(12, 10))
         self.open_btn = self._sec_btn(prow, "打开输出目录", self.open_output, 104)
         self.open_btn.configure(state="disabled")
         self.open_btn.pack(side="left", padx=(0, 8))
         self.stop_btn = ctk.CTkButton(prow, text="停止", width=64, height=34, corner_radius=9,
-                                      fg_color="#FDECEC", hover_color="#FAD9D9", text_color=DANGER,
                                       font=self.f_btn, command=self.stop, state="disabled")
+        self._reg(self.stop_btn, fg_color="DANGER_BG", hover_color="DANGER_BG_HOVER",
+                  text_color="DANGER")
         self.stop_btn.pack(side="left", padx=(0, 8))
         self.start_btn = ctk.CTkButton(prow, text="开始转换", width=112, height=34, corner_radius=9,
-                                       fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                                       text_color="white", font=self.f_btn, command=self.start)
+                                       font=self.f_btn, command=self.start)
+        self._reg(self.start_btn, fg_color="ACCENT", hover_color="ACCENT_HOVER",
+                  text_color="BTN_TEXT")
         self.start_btn.pack(side="left")
 
-        self.log = ctk.CTkTextbox(foot, height=90, corner_radius=12, fg_color=LOG_BG,
-                                  text_color=LOG_FG, font=self.f_mono, wrap="word",
+        self.log = ctk.CTkTextbox(foot, height=90, corner_radius=12, font=self.f_mono, wrap="word",
                                   border_width=0, activate_scrollbars=True)
+        self._reg(self.log, fg_color="LOG_BG", text_color="LOG_FG",
+                  scrollbar_button_color="SCROLL_BTN", scrollbar_button_hover_color="SCROLL_BTN_HOVER")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
 
-    def _setup_tree_style(self):
+    def _init_ttk(self):
+        """ttk 主题只设置一次，切换深浅色时只改颜色不重设主题（避免卡顿）"""
         st = ttk.Style()
         try:
             st.theme_use("clam")
         except tk.TclError:
             pass
+
+    def _setup_tree_style(self):
+        P = self.pal
+        st = ttk.Style()
         sc = self.ui_scale
-        st.configure("Ink.Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
-                     borderwidth=0, relief="flat", rowheight=int(32 * sc),
-                     font=(FONT, -int(13 * sc)))
-        st.configure("Ink.Treeview.Heading", background="#F1F4FA", foreground=MUTED,
+        st.configure("Ink.Treeview", background=P["CARD"], fieldbackground=P["CARD"],
+                     foreground=P["TEXT"], borderwidth=0, relief="flat",
+                     rowheight=int(32 * sc), font=(FONT, -int(13 * sc)))
+        st.configure("Ink.Treeview.Heading", background=P["HEAD_BG"], foreground=P["MUTED"],
                      borderwidth=0, relief="flat", font=(FONT, -int(12 * sc), "bold"),
                      padding=(int(6 * sc), int(6 * sc)))
-        st.map("Ink.Treeview.Heading", background=[("active", "#E8ECF6")])
-        st.map("Ink.Treeview", background=[("selected", ACCENT_SOFT)],
-               foreground=[("selected", TEXT)])
+        st.map("Ink.Treeview.Heading", background=[("active", P["HEAD_HOVER"])])
+        st.map("Ink.Treeview", background=[("selected", P["TREE_SEL"])],
+               foreground=[("selected", P["TEXT"])])
         st.layout("Ink.Treeview", [("Ink.Treeview.treearea", {"sticky": "nswe"})])
+        st.configure("Ink.Vertical.TScrollbar", troughcolor=P["CARD"], background=P["SOFT_HOVER"],
+                     bordercolor=P["CARD"], arrowcolor=P["MUTED"],
+                     darkcolor=P["CARD"], lightcolor=P["CARD"], gripcount=0, relief="flat")
+        st.map("Ink.Vertical.TScrollbar", background=[("active", P["MUTED"])])
 
     # ================= 文件管理 =================
     def refresh_tree(self):
@@ -383,8 +540,8 @@ class App:
             meta = self.meta.get(str(p), "—")
             self.tree.insert("", "end", iid=str(i), values=(str(p), meta, st),
                              tags=(st,))
-        for name, color in STATUS_COLOR.items():
-            self.tree.tag_configure(name, foreground=color)
+        for name, role in STATUS_COLOR.items():
+            self.tree.tag_configure(name, foreground=self.pal.get(role, role))
         n = len(self.files)
         self.count_label.configure(text=("共 %d 个文件" % n) if n else "还没有添加文件")
         if n == 0:
@@ -470,7 +627,7 @@ class App:
             "PPT 笔迹转 PNG v%s\n\n"
             "把 PPT 里的手写笔迹（墨迹 / 自由曲线）抽成透明底 PNG，\n"
             "并可生成笔迹已替换为 PNG 的新 PPT，观感与原稿一致。\n\n"
-            "开源协议：MIT License" % VERSION)
+            "许可协议：MIT + No Capture License (MITNC-1.1)\nSource-Available · SPDX: LicenseRef-MITNC-1.1" % VERSION)
 
     # ================= 选项读取 =================
     def current_mode(self):
@@ -480,86 +637,15 @@ class App:
         pass
 
     def current_dpi(self):
-        return DPI_CHOICES.get(self.dpi_menu.get(), 240)
+        return DPI_CHOICES.get(self.dpi_menu.get(), 400)
 
-    # ================= 指令栏 =================
+    # ================= 日志与转换流程 =================
     def write_log(self, s):
         self.log.configure(state="normal")
         self.log.insert("end", s)
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def exec_command(self, text=None):
-        raw = (text if text is not None else self.cmd_entry.get()).strip()
-        if not raw:
-            return
-        if text is None:
-            self.cmd_entry.delete(0, "end")
-        self.write_log("> %s\n" % raw)
-        parts = raw.split(None, 1)
-        cmd = parts[0].lower()
-        arg = parts[1].strip() if len(parts) > 1 else ""
-
-        if cmd in ("help", "?"):
-            self.write_log("\n".join(HELP_LINES) + "\n")
-        elif cmd in ("add", "addfolder"):
-            if not arg:
-                self.write_log("用法：add <文件或文件夹>\n")
-            else:
-                for one in [a.strip().strip('"') for a in arg.split(";") if a.strip()]:
-                    self.add_paths([one], self.recursive_var.get())
-        elif cmd == "mode":
-            mapping = {"both": "笔迹 PNG + 替换 PPT", "extract": "只要笔迹 PNG",
-                       "replace": "只要替换 PPT", "slide": "整页 PNG"}
-            if arg.lower() in mapping:
-                self.mode_seg.set(mapping[arg.lower()])
-                self.write_log("输出内容 → %s\n" % mapping[arg.lower()])
-            else:
-                self.write_log("用法：mode both|extract|replace|slide\n")
-        elif cmd == "dpi":
-            try:
-                v = int(arg)
-                label = next((k for k, n in DPI_CHOICES.items() if n == v), None)
-                if label is None and 96 <= v <= 600:
-                    DPI_CHOICES["%d dpi · 自定义" % v] = v
-                    self.dpi_menu.configure(values=list(DPI_CHOICES.keys()))
-                    label = "%d dpi · 自定义" % v
-                if label:
-                    self.dpi_menu.set(label)
-                    self.write_log("清晰度 → %d dpi\n" % v)
-                else:
-                    self.write_log("清晰度范围 96~600\n")
-            except ValueError:
-                self.write_log("用法：dpi 240\n")
-        elif cmd == "out":
-            if arg.lower() in ("clear", "none", ""):
-                self.out_entry.delete(0, "end")
-                self.write_log("输出位置 → 留空（每个 PPT 旁边生成文件夹）\n")
-            else:
-                self.out_entry.delete(0, "end")
-                self.out_entry.insert(0, arg.strip('"'))
-                self.write_log("输出位置 → %s\n" % self.out_entry.get())
-        elif cmd in ("recursive", "skip"):
-            var = self.recursive_var if cmd == "recursive" else self.skip_var
-            var.set(arg.lower() in ("on", "1", "true", "yes"))
-            self.write_log("%s → %s\n" % (cmd, "开" if var.get() else "关"))
-        elif cmd == "list":
-            self.check_list()
-            self.write_log("已刷新 %d 个文件的笔迹检查结果。\n" % len(self.files))
-        elif cmd in ("start", "run"):
-            self.start()
-        elif cmd == "stop":
-            self.stop()
-        elif cmd == "open":
-            self.open_output()
-        elif cmd == "clear":
-            self.clear_all()
-        elif cmd in ("version", "ver"):
-            self.write_log("%s v%s — MIT License\n" % (APP_TITLE, VERSION))
-        else:
-            self.write_log("未知指令：%s（输入 help 查看全部指令）\n" % cmd)
-
-    # ================= 转换流程 =================
     def pump(self):
         try:
             while True:
@@ -576,12 +662,22 @@ class App:
                                            tags=(st,))
                 elif kind == "progress":
                     cur, total, label = payload
-                    self.prog.set(cur / total if total else 0)
+                    self.prog.set(cur / total if total else 1)
                     self.status_label.configure(text=label)
                 elif kind == "done":
                     self.finish(payload)
         except queue.Empty:
             pass
+        # “跟随系统”时，系统切换深浅色后自动跟随（约每 0.4 秒查一次）
+        self._theme_tick += 1
+        if self.appearance == "system" and self._theme_tick % 5 == 0:
+            try:
+                resolved = self._resolve()
+                if resolved != self._resolved:
+                    self._resolved = resolved
+                    self._apply_palette()
+            except Exception:
+                pass
         self._pump_job = self.root.after(80, self.pump)
 
     def start(self):
@@ -724,39 +820,8 @@ class App:
         self.root.destroy()
 
 
-def _attach_console():
-    """让无控制台的 exe 在 cmd 里调用时也能把日志打到父控制台（失败则写临时日志）"""
-    try:
-        if ctypes.windll.kernel32.AttachConsole(-1):
-            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1, errors="replace")
-            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1, errors="replace")
-            return
-    except Exception:
-        pass
-    try:
-        import tempfile
-        p = Path(tempfile.gettempdir()) / "ppt_ink2png_last.log"
-        sys.stdout = open(p, "w", encoding="utf-8", buffering=1, errors="replace")
-        sys.stderr = sys.stdout
-    except Exception:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
-        sys.stderr = sys.stdout
-
-
 def main():
-    argv = sys.argv[1:]
-    # 带参数（或显式 --cli）就走命令行；双击无参数则打开界面
-    if argv and argv[0].lower() not in ("--gui", "-g"):
-        if argv[0].lower() in ("--cli", "-c"):
-            argv = argv[1:]
-        if not argv:
-            argv = ["--help"]
-        if sys.stdout is None:
-            _attach_console()
-        return core.main(argv)
-
     _enable_dpi_again()
-    ctk.set_appearance_mode("light")
     root = ctk.CTk()
     App(root)
     root.mainloop()

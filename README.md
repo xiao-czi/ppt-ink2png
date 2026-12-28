@@ -1,9 +1,11 @@
 # PPT 笔迹转 PNG（PPT Ink2PNG）
 
 把带手写批注的 PowerPoint / WPS 课件里的**笔迹**提取成**透明背景 PNG**，并生成一份「笔迹已替换为图片、外观与原稿一致」的新 PPT。
-自带现代化图形界面（含指令栏）、完整命令行接口，可批量处理整个课件文件夹。
+自带现代化图形界面（浅色 / 深色外观）、命令行接口，可批量处理整个课件文件夹。
 
-![界面预览](docs/preview.png)
+![界面预览（浅色）](docs/preview.png)
+
+![界面预览（深色）](docs/preview_dark.png)
 
 > 左边是原稿，右边是替换后的 PPT：圈画、勾、批注的位置和颜色完全一致，只是从「墨迹对象」变成了普通图片，任何设备 / 软件 / 投屏都能正常显示。
 
@@ -20,7 +22,8 @@
 - **批量转换**：整个文件夹 / 多个文件 / 含子文件夹；平铺输出不套子目录，重名自动编号；没有笔迹的课件原样复制；默认跳过已转换过的文件
 - **文件名保持原样**：输出的 PPT 就叫 `<原文件名>.pptx`，不带 `_png` 后缀；输出目录与源目录相同时会自动改名避免覆盖原稿
 - **快**：整批复用同一个 PowerPoint 实例（不再每个文件开关两次），并且只导出真正有笔迹的页面
-- **图形界面 + 命令行**：双击打开界面，带参数调用则走命令行（支持 `--list`、`--json`、`--version` 等）
+- **浅色 / 深色外观**：右上角胶囊形三按钮 ◐ 跟随系统 / ☀ 浅色 / ☾ 深色，直接点选、记住上次选择；深色下标题栏也一起变深
+- **图形界面 + 命令行**：exe 双击打开界面；命令行入口在 `ppt_ink2png.py`（支持 `--list`、`--json`、`--version` 等，主要面向开发与自动化）
 
 ![透明底笔迹效果](docs/demo.png)
 
@@ -49,47 +52,30 @@ python ppt_ink2png.py --help   # 命令行
    - **只要笔迹 PNG**
    - **只要替换 PPT**
    - **整页 PNG**（整页导出，不做抠图）
-3. 选择**清晰度**（150 / 240 / 300 / 400 / 600 dpi）。
+3. 选择**清晰度**（150 / 240 / 300 / 400 / 600 dpi，默认 400）。
 4. 选**输出位置**（留空则在每个 PPT 旁边生成 `<文件名>_ink` 或 `<文件名>_png` 文件夹）。
 5. 点「开始转换」。列表实时显示状态（完成 / 无笔迹(已复制) / 已跳过 / 失败 / 已取消），底部显示进度和日志；转换中可以点「停止」，当前文件完成后中止。
-
-### 指令栏
-
-界面里的「指令」输入框支持直接敲命令（回车或点「执行」）：
-
-| 指令 | 作用 |
-| --- | --- |
-| `add <文件或文件夹>` | 添加 PPT；多个路径用 `;` 分隔，支持引号 |
-| `mode both\|extract\|replace\|slide` | 切换输出内容 |
-| `dpi <150-600>` | 设置清晰度（也可以填任意 96–600 的整数） |
-| `out <目录>` / `out clear` | 设置 / 清空输出位置 |
-| `recursive on\|off` | 文件夹是否含子文件夹 |
-| `skip on\|off` | 是否跳过已经转换过的文件 |
-| `list` | 检查已添加文件的笔迹页数 |
-| `start` / `stop` | 开始 / 中止转换 |
-| `open` | 打开输出目录 |
-| `clear` | 清空文件列表 |
-| `help` | 显示帮助 |
+6. 右上角「关于」左边的胶囊里是外观切换：◐ 跟随系统 / ☀ 浅色 / ☾ 深色，点哪个用哪个，下次启动记住上次选择。
 
 ## 命令行用法
 
-`PPT笔迹转PNG.exe` 带参数调用即为命令行模式（或加 `--cli` 显式指定）；双击（无参数）仍是图形界面。
+> exe 只打开图形界面，不接受命令行参数；下面的命令行用 `python ppt_ink2png.py` 调用（适合开发和自动化脚本，AI 测试也用它）。
 
 ```bat
 :: 整个文件夹批量，结果平铺到 D:\导出
-PPT笔迹转PNG.exe "E:\数学" -o "D:\导出"
+python ppt_ink2png.py "E:\数学" -o "D:\导出"
 
 :: 只要透明 PNG
-PPT笔迹转PNG.exe "E:\数学" -o "D:\导出" --mode extract
+python ppt_ink2png.py "E:\数学" -o "D:\导出" --mode extract
 
 :: 只要替换版 PPT，含子文件夹，跳过已转换
-PPT笔迹转PNG.exe "E:\数学" -o "D:\导出" --mode replace -r --skip-existing
+python ppt_ink2png.py "E:\数学" -o "D:\导出" --mode replace -r --skip-existing
 
 :: 只检查每份课件有几页笔迹，不转换
-PPT笔迹转PNG.exe "E:\数学" --list
+python ppt_ink2png.py "E:\数学" --list
 
 :: 机器可读输出（日志走 stderr，stdout 是 JSON）
-PPT笔迹转PNG.exe "E:\数学" -o "D:\导出" --json
+python ppt_ink2png.py "E:\数学" -o "D:\导出" --json
 ```
 
 | 参数 | 说明 |
@@ -97,7 +83,7 @@ PPT笔迹转PNG.exe "E:\数学" -o "D:\导出" --json
 | `paths…` | 一个或多个 pptx / pptm 文件，或文件夹 |
 | `-o, --out DIR` | 输出目录（结果平铺在这里；留空则在每个 PPT 旁边建文件夹） |
 | `--mode extract\|replace\|both\|slide` | 只导出 PNG / 只生成替换版 PPT / 两者都要（默认）/ 整页导出 |
-| `--dpi N` | 渲染精度，默认 240（范围 96–600） |
+| `--dpi N` | 渲染精度，默认 400（范围 96–600） |
 | `-r, --recursive` | 文件夹模式下包含子文件夹 |
 | `--skip-existing` | 已经转换过的文件跳过 |
 | `--overwrite` | 批量时强制重做已经转换过的文件 |
@@ -105,7 +91,6 @@ PPT笔迹转PNG.exe "E:\数学" -o "D:\导出" --json
 | `--list` | 只列出页数和有笔迹的页码 |
 | `--json` | 输出机器可读 JSON 结果 |
 | `--version` / `-h, --help` | 版本 / 帮助 |
-| `--gui` | 强制打开图形界面 |
 
 ### 输出规则
 
@@ -145,13 +130,19 @@ python build.py --clean        # 生成 dist/PPT笔迹转PNG.exe
 
 ```
 ppt_ink2png.py        # 核心：解析 / 渲染 / 抠像 / 替换 / 命令行
-ppt_ink2png_gui.py    # 图形界面（CustomTkinter）与程序入口
+ppt_ink2png_gui.py    # 图形界面（CustomTkinter）与 exe 入口
 assets/icon.ico       # 图标
 docs/                 # 截图
 build.py / build.bat  # 一键打包
+AGENTS.md             # 给接手项目的 AI 编程工具的说明
 .github/workflows/    # CI：推送构建，v* 标签自动发 Release
 ```
 
 ## 许可证
 
-[MIT](LICENSE)
+本项目采用 **MIT + No Capture License (MITNC-1.1)**，全文见 [LICENSE](LICENSE)（SPDX：`LicenseRef-MITNC-1.1`，属于 source-available，不是 OSI 批准的开源许可）。
+
+- 对普通个人与公司授予 MIT 级别的使用、修改、分发权利
+- 仅按**行为**排除触发「不对称研究限制」或「不对称 VIP 门控」的机构（详见 LICENSE 第 2 条），停止相关行为满 30 天后权利自动恢复
+- 转载或分发时需保留版权声明、完整许可文本与 SPDX 标识
+- 许可模板来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)
