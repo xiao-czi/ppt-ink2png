@@ -28,7 +28,10 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Build single-file exe
-        run: python build.py --clean
+        run: |
+          python build.py --clean
+          # GitHub Release 会丢弃资产名里的非 ASCII 字符（中文会变成 PPT.PNG.exe），改成 ASCII 文件名
+          Copy-Item "dist/PPT笔迹转PNG.exe" "dist/PPT-Ink2PNG-windows-x64.exe"
 
       - name: Smoke test
         run: |
@@ -38,11 +41,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: PPT-Ink2PNG-windows-x64
-          path: dist/*.exe
+          path: dist/PPT-Ink2PNG-windows-x64.exe
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.exe
+          files: dist/PPT-Ink2PNG-windows-x64.exe
           generate_release_notes: true
